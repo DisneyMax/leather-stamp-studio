@@ -1562,3 +1562,10 @@ test('registration leaves backing and sizing alone if the marks would exceed 200
   await expect(page.locator('#status')).toContainText('Registration marks need a rectangular backing');
   await expect(page.locator('#export')).toBeDisabled();
 });
+
+test('sharp relief with aligned shapes exports a closed mesh', async ({ page }) => {
+  const svg = artwork('<rect x="2" y="2" width="5" height="8"/><rect x="11" y="2" width="5" height="8"/><rect x="20" y="2" width="5" height="8"/>');
+  await load(page, svg);
+  await generate(page);
+  expectClosedMesh(parseSTL(await download(page, '#export')));
+});
