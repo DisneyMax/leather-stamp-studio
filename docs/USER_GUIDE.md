@@ -9,6 +9,7 @@ Turn an SVG into a printable leather stamp or die. Open the app in a WebGL-capab
 - [Add a decorative border](#add-a-decorative-border)
 - [Use a keyed modular insert](#use-a-keyed-modular-insert)
 - [Align a laser cut to a stamp](#align-a-laser-cut-to-a-stamp)
+- [Make a leather stamping alignment jig](#make-a-leather-stamping-alignment-jig)
 - [Combine features](#combine-features)
 - [Save, export, and troubleshoot](#save-export-and-troubleshoot)
 
@@ -115,3 +116,13 @@ Decorative borders are available for solid and keyed **debossing** stamps. Laser
 | A beveled edge fails mesh checks | Reduce the edge size or choose Sharp explicitly. Inspect narrow features and review **Technical mesh details**. |
 | The leather impression reads backward | Check mirroring in **Approximate leather impression**, then regenerate before exporting. |
 | A download button is disabled | Generate a fresh stamp and check the status. The laser SVGs require a valid stamp with registration enabled. |
+
+## Make a leather stamping alignment jig
+
+Open **Alignment jig** and upload the product SVG and the STL for your existing rectangular debossing stamp. Use the STL in its original export orientation, with the flat backing down. The product SVG needs fixed physical dimensions and a stroked cut outline. The jig joins segments of the selected stroke when their ends meet within 0.01 mm and uses the largest closed contour as the leather pocket.
+
+Confirm that the cyan impression lines up with the gold target artwork. The app uses all visible filled artwork as the initial target, including separate design elements. Use the X, Y and rotation adjustments if the stamp needs to move. The opening keeps the size of the STL backing. The smaller red cut features, such as a strap slot, do not pin the leather. Match the leather and stamp orientation to the preview each time.
+
+The default guide is 6.5 mm tall with a 2 mm leather recess, 0.30 mm clearance per side around the blank and 0.25 mm around the stamp. For a shorter stamp, the app lowers the default guide height to keep at least 1.5 mm of the stamp above the guide. If the stamp backing extends over the cut edge, the jig adds clearance above a low leather stop where the relief depth permits it. The impression still needs to fit on the blank.
+
+Download the jig STL and print it as oriented. Flip it for use, place it over the blank on the flat press plate, and lower the stamp into the opening. Check the fit and ram clearance without applying pressure before making the first test impression.

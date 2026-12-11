@@ -1569,3 +1569,55 @@ test('sharp relief with aligned shapes exports a closed mesh', async ({ page }) 
   await generate(page);
   expectClosedMesh(parseSTL(await download(page, '#export')));
 });
+
+async function loadJigFiles(page, product, stamp) {
+  await page.locator('#jigSettings > summary').click();
+  await page.locator('#jigProduct').setInputFiles({ name: 'product.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(product) });
+  await page.locator('#jigStamp').setInputFiles({ name: 'stamp.stl', mimeType: 'model/stl', buffer: stamp });
+}
+
+test('alignment jig joins a split product outline and exports a stepped open-bottom guide', async ({ page }) => {
+  await load(page, artwork('<path d="M0 0H20V6H8V10H0Z"/>'),
+    { artSizing: 'custom', artWidth: 20, artHeight: 10, width: 30, height: 20, depth: 2 });
+  await generate(page);
+  const stamp = await download(page, '#export');
+  const product = '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="40mm" viewBox="0 0 60 40">' +
+    '<g fill="none" stroke="red"><path d="M0 0H60V40H0"/><path d="M0 0V40"/><rect x="49" y="18" width="5" height="4"/></g>' +
+    '<path d="M12 15H32V21H20V25H12Z"/></svg>';
+  await loadJigFiles(page, product, stamp);
+  await expect(page.locator('#jigStatus')).toContainText('Ready to export');
+  await expect(page.locator('#jigPreview')).toBeVisible();
+  const jig = parseSTL(await download(page, '#jigDownload'));
+  expectClosedMesh(jig);
+  expect(Math.max(...jig.flat().map(p => p[2]))).toBeCloseTo(6.5);
+  expect(jig.flat().some(p => p[2] === 4.5)).toBe(true);
+  expect(surfaceHeight(jig, 22, 20)).toBe(-Infinity);
+  await page.locator('#jigHeight').fill('7');
+  await expect(page.locator('#jigStatus')).toContainText('at least 1.5 mm above');
+  await expect(page.locator('#jigDownload')).toBeDisabled();
+  await page.locator('#jigHeight').fill('6.5');
+  await page.locator('#jigX').fill('35');
+  await expect(page.locator('#jigStatus')).toContainText('outside the leather');
+  await expect(page.locator('#jigDownload')).toBeDisabled();
+});
+
+test('alignment jig clears backing overhang while retaining a low leather stop', async ({ page }) => {
+  await load(page, artwork('<path d="M0 0H20V6H8V10H0Z"/>'),
+    { artSizing: 'custom', artWidth: 20, artHeight: 10, width: 30, height: 20, depth: 1.5 });
+  await generate(page);
+  const stamp = await download(page, '#export');
+  const product = '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="40mm" viewBox="0 0 60 40">' +
+    '<path fill="none" stroke="red" d="M11 0H60V40H0V13H11Z"/>' +
+    '<path d="M12 15H32V21H20V25H12Z"/></svg>';
+  await loadJigFiles(page, product, stamp);
+  await expect(page.locator('#jigHeight')).toHaveValue('6');
+  await expect(page.locator('#jigStatus')).toContainText('Backing overhang cleared above a 1.20 mm leather stop.');
+  const jig = parseSTL(await download(page, '#jigDownload'));
+  expectClosedMesh(jig);
+  expect(surfaceHeight(jig, 9, 11)).toBeCloseTo(6);
+  expect(jig.flat().some(p => Math.abs(p[2] - 4.8) < 0.0001)).toBe(true);
+  await page.locator('#jigY').fill('10');
+  await page.locator('#jigX').fill('-8');
+  await expect(page.locator('#jigStatus')).toContainText('outside the leather');
+  await expect(page.locator('#jigDownload')).toBeDisabled();
+});

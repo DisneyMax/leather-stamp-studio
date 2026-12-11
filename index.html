@@ -114,6 +114,7 @@
 #laserCutPreview{fill:none;stroke:#f2b3ff;stroke-width:1.5px;stroke-dasharray:5 4;vector-effect:non-scaling-stroke;pointer-events:none}
 #laserMarkPreview{fill:#6ddaf0;pointer-events:none}
 #laserSettings [hidden]{display:none}
+#jigPreview[hidden]{display:none}
 #laserSettings button{min-height:44px}
 #borderPreview{fill:#8dd4be;pointer-events:none}
 #borderPanel [hidden]{display:none}
@@ -273,6 +274,34 @@
 <li><strong>Keep your work.</strong> Use <b>Save project JSON</b> below Download STL to save your SVG and settings. Use <b>Load project JSON</b> to resume later.</li>
 </ol>
 </details>
+<details class="advanced-group" id="jigSettings">
+<summary><span>Alignment jig</span></summary>
+<div class="advanced-body">
+<p class="hint">Make a one-piece guide for a laser-cut leather blank and an existing rectangular raised stamp.</p>
+<div class="field"><label for="jigProduct">Product SVG</label><input type="file" id="jigProduct" accept=".svg,image/svg+xml"></div>
+<div class="field"><label for="jigStamp">Stamp STL</label><input type="file" id="jigStamp" accept=".stl,model/stl"></div>
+<div class="field"><label for="jigPerimeter">Leather outline stroke</label><select id="jigPerimeter"></select></div>
+<div class="pair">
+<div class="field"><label for="jigX">Stamp X adjustment (mm)</label><input id="jigX" type="number" value="0" step="any" required></div>
+<div class="field"><label for="jigY">Stamp Y adjustment (mm up)</label><input id="jigY" type="number" value="0" step="any" required></div>
+<div class="field"><label for="jigAngle">Stamp rotation (°)</label><input id="jigAngle" type="number" value="0" step="any" required></div>
+<div class="field"><label for="jigHeight">Guide height (mm)</label><input id="jigHeight" type="number" min="2" max="30" value="6.5" step="any" required></div>
+<div class="field"><label for="jigPocket">Leather recess depth (mm)</label><input id="jigPocket" type="number" min="0.5" max="10" value="2" step="any" required></div>
+<div class="field"><label for="jigLeatherGap">Leather clearance per side (mm)</label><input id="jigLeatherGap" type="number" min="0.1" max="2" value="0.30" step="any" required></div>
+<div class="field"><label for="jigStampGap">Stamp clearance per side (mm)</label><input id="jigStampGap" type="number" min="0.1" max="2" value="0.25" step="any" required></div>
+</div>
+<svg id="jigPreview" role="img" aria-label="Leather and stamp alignment preview" hidden style="width:100%;background:#121a24;border-radius:8px">
+<path id="jigFrame" fill="none" stroke="#6eadb4" stroke-width="0.45"/>
+<path id="jigBlank" fill="#695039" stroke="#e7b982" stroke-width="0.4"/>
+<path id="jigTarget" fill="#eab978" fill-rule="evenodd"/>
+<path id="jigGuide" fill="none" stroke="#7ce8ec" stroke-width="0.45"/>
+<path id="jigRelief" fill="#86e1e8" fill-opacity="0.55"/>
+</svg>
+<p id="jigStatus" class="hint" role="status">Choose a product SVG and a stamp STL. Use an STL exported with the flat backing down.</p>
+<button type="button" id="jigDownload" class="secondary" disabled>Download jig STL</button>
+<p class="hint">Gold shows target artwork. Cyan shows the guide and impression. Print in the exported orientation, then flip the jig onto the leather. Check that the stamp slides freely and the ram clears the guide.</p>
+</div>
+</details>
 </aside><div id="stage">
 <div id="stageTools">
 <div id="previewNav" role="group" aria-label="Preview view">
@@ -360,6 +389,7 @@ if (location.protocol === 'file:') {
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {SVGLoader} from 'three/addons/loaders/SVGLoader.js';
+import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import {STLExporter} from 'three/addons/exporters/STLExporter.js';
 const $=id=>document.getElementById(id), status=$('status');
 const modular = window.ModularStampGeometry;
@@ -767,7 +797,7 @@ function markDirty(){
  scheduleDesignPreview();
 }
 for(const el of document.querySelectorAll('aside input, aside select, #artPlacement input')){
- if(el.type!=='file'&&!el.closest('#presetSettings'))el.addEventListener(['number','range'].includes(el.type)?'input':'change',markDirty);
+ if(el.type!=='file'&&!el.closest('#presetSettings, #jigSettings'))el.addEventListener(['number','range'].includes(el.type)?'input':'change',markDirty);
 }
 function simplifyPolyline(pts,tol){
  if(pts.length<5||tol<=0)return pts;
@@ -2116,6 +2146,210 @@ function stlFilename(){
  if(isModular())return `${artworkName}_${raised?'':'embossing_'}insert_${modular.interfaceId}.stl`;
  return `${artworkName}_${impression}_${edge}_${shape}.stl`;
 }
+
+function readJigProduct(text){
+ const doc=validateSvg(text);
+ const viewport=svgPhysicalViewport(doc.documentElement);
+ if(!viewport)throw Error('Give the product SVG a fixed width and height so the jig prints at the cut size.');
+ const source=applySvgStrokeStyles(doc)?new XMLSerializer().serializeToString(doc):text;
+ const outlines=new Map(), target=[];
+ for(const path of new SVGLoader().parse(source).paths){
+   const style=path.userData.style;
+   if(style.visibility==='hidden'||style.opacity===0)continue;
+   const lines=path.subPaths.map(sub=>sub.getPoints(24).map(({x,y})=>new THREE.Vector2(x*viewport.sx,-y*viewport.sy)));
+   if(style.fill!=='none'&&style.fillOpacity!==0)target.push(...lines.map(line=>cleanLoop(xyPath(line))));
+   if(style.stroke&&style.stroke!=='none'&&style.strokeOpacity!==0&&style.strokeWidth>0){
+     if(!outlines.has(style.stroke))outlines.set(style.stroke,[]);
+     outlines.get(style.stroke).push(...lines.filter(line=>line.length>=2));
+   }
+ }
+ if(!outlines.size)throw Error('Give the leather cut outline a visible stroke in the product SVG.');
+ return {outlines,target};
+}
+function jigPerimeter(lines){
+ const remaining=lines.map(line=>line.slice());
+ const closed=[];
+ const joins=(a,b)=>a.distanceToSquared(b)<=0.01**2;
+ while(remaining.length){
+   const chain=remaining.shift();
+   while(!joins(chain[0],chain.at(-1))){
+     const index=remaining.findIndex(line=>joins(chain.at(-1),line[0])||joins(chain.at(-1),line.at(-1)));
+     if(index<0)throw Error('A selected outline has a gap. Close the leather perimeter or select another stroke.');
+     const [line]=remaining.splice(index,1);
+     if(!joins(chain.at(-1),line[0]))line.reverse();
+     chain.push(...line.slice(1));
+   }
+   const loop=cleanLoop(xyPath(chain.slice(0,-1)));
+   if(loop.length>=3)closed.push(loop);
+ }
+ const C=window.ClipperLib;
+ const outer=closed.sort((a,b)=>Math.abs(C.Clipper.Area(b))-Math.abs(C.Clipper.Area(a)))[0];
+ if(!outer)throw Error('The selected stroke does not form a usable leather outline.');
+ const blank=paths(region(C.ClipType.ctUnion,[outer]));
+ if(blank.length!==1)throw Error('Use a single outer leather outline without self-intersections.');
+ return blank[0];
+}
+function readJigStamp(data){
+ const g=new STLLoader().parse(data);
+ try{
+   g.computeBoundingBox();
+   const {min,max}=g.boundingBox;
+   const w=max.x-min.x,h=max.y-min.y,height=max.z-min.z;
+   if(![w,h,height].every(n=>Number.isFinite(n)&&n>0&&n<=250))throw Error('The stamp STL has invalid dimensions.');
+   const pos=g.getAttribute('position');
+   const midX=(min.x+max.x)/2,midY=(min.y+max.y)/2;
+   const relief=[];
+   let bottomArea=0,shoulder=Infinity;
+   for(let i=0;i<pos.count;i+=3){
+     const p=[i,i+1,i+2].map(j=>({x:midX-pos.getX(j),y:pos.getY(j)-midY,z:pos.getZ(j)}));
+     if(p.every(v=>Math.abs(v.z-min.z)<0.0001)){
+       const [a,b,c]=p;
+       bottomArea+=Math.abs((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x))/2;
+     }
+     if(p.every(v=>Math.abs(v.z-max.z)<0.0001))relief.push(xyPath(p));
+     for(const v of p)if(v.z>min.z+0.0001)shoulder=Math.min(shoulder,v.z);
+   }
+   if(Math.abs(bottomArea-w*h)>w*h*.001||!relief.length||!(shoulder<max.z))
+     throw Error('Use a rectangular raised-stamp STL with its flat backing down.');
+   const C=window.ClipperLib;
+   return {w,h,height,reliefDepth:max.z-shoulder,relief:paths(region(C.ClipType.ctUnion,relief))};
+ }finally{g.dispose()}
+}
+function jigMesh(outer,pocket,opening,height,depth,reliefPocket,stopHeight){
+ const C=window.ClipperLib,coords=[];
+ const emit=(a,b,c,z)=>{for(const p of [a,b,c])coords.push(p.X/CS,-p.Y/CS,height-z)};
+ function cap(outline,hole,z,up){
+   const verts=[...outline,...hole];
+   const points=loop=>loop.map(p=>new THREE.Vector2(p.X,p.Y));
+   const tilt=loop=>points(loop).map(p=>new THREE.Vector2(p.x,p.y+p.x*.001));
+   for(const [a,b,c] of THREE.ShapeUtils.triangulateShape(tilt(outline),[tilt(hole)])){
+     const p=verts[a],q=verts[b],r=verts[c];
+     const cross=(q.X-p.X)*(r.Y-p.Y)-(q.Y-p.Y)*(r.X-p.X);
+     if(!cross)continue;
+     if((cross>0)===up)emit(p,q,r,z);else emit(p,r,q,z);
+   }
+ }
+ function wall(loop,z0,z1,inside){
+   const ordered=C.Clipper.Orientation(loop)!==inside?loop:loop.slice().reverse();
+   for(let i=0;i<ordered.length;i++){
+     const a=ordered[i],b=ordered[(i+1)%ordered.length];
+     const a0=[a.X/CS,-a.Y/CS,height-z0],a1=[a.X/CS,-a.Y/CS,height-z1];
+     const b0=[b.X/CS,-b.Y/CS,height-z0],b1=[b.X/CS,-b.Y/CS,height-z1];
+     coords.push(...a0,...b0,...b1,...a0,...b1,...a1);
+   }
+ }
+ cap(outer,pocket,0,false);
+ if(reliefPocket){
+   cap(reliefPocket,pocket,stopHeight,true);
+   cap(reliefPocket,opening,depth,false);
+   wall(reliefPocket,stopHeight,depth,true);
+ }else cap(pocket,opening,depth,false);
+ cap(outer,opening,height,true);
+ wall(outer,0,height,false);
+ wall(pocket,0,stopHeight,true);
+ wall(opening,depth,height,true);
+ const g=new THREE.BufferGeometry();
+ g.setAttribute('position',new THREE.Float32BufferAttribute(coords,3));
+ g.computeVertexNormals();
+ return g;
+}
+
+let jigProduct,jigStamp,jigOutput,jigHeightEdited=false;
+const jigInputs=['jigX','jigY','jigAngle','jigHeight','jigPocket','jigLeatherGap','jigStampGap'];
+function updateJig(){
+ const view=$('jigPreview'),status=$('jigStatus');
+ jigOutput=null;
+ $('jigDownload').disabled=true;
+ view.setAttribute('hidden','');
+ if(!jigProduct||!jigStamp){
+   status.textContent='Choose a product SVG and a stamp STL to preview the jig.';
+   return;
+ }
+ try{
+   if(jigInputs.some(id=>!$(id).validity.valid))throw Error('Check the jig dimensions and clearances.');
+   const {w,h,height:stampHeight,reliefDepth,relief}=jigStamp;
+   const [x,y,angle,height,depth,leatherGap,stampGap]=jigInputs.map(getNumber);
+   if(height>stampHeight-1.5)throw Error('Lower the guide so the stamp stays at least 1.5 mm above it.');
+   if(height<depth+reliefDepth+1)throw Error('The guide must engage at least 1 mm of the backing at the top of the leather recess.');
+   const C=window.ClipperLib;
+   const blank=jigPerimeter(jigProduct.outlines.get($('jigPerimeter').value));
+   const target=jigProduct.target.length?jigProduct.target:[blank];
+   const bounds=laserBounds(target), local=laserBounds(relief);
+   const place=loops=>placeArtworkPaths(loops,(bounds.left+bounds.right)/2+x,(bounds.bottom+bounds.top)/2+y,angle);
+   const turned=placeArtworkPaths(relief,-(local.left+local.right)/2,-(local.bottom+local.top)/2,0);
+   const halfW=w/2+stampGap,halfH=h/2+stampGap;
+   const aperture=place(placeArtworkPaths([rectPath(-halfW,-halfH,halfW,halfH)],-(local.left+local.right)/2,-(local.bottom+local.top)/2,0))[0];
+   const offset=new C.ClipperOffset(2,.02*CS), pockets=[];
+   offset.AddPath(blank,C.JoinType.jtMiter,C.EndType.etClosedPolygon);
+   offset.Execute(pockets,leatherGap*CS);
+   if(pockets.length!==1)throw Error('The leather outline could not be offset as one pocket.');
+   const pocket=cleanLoop(pockets[0]);
+   const opened=place(turned);
+   const support=new C.ClipperOffset(2,.02*CS), inset=[];
+   support.AddPath(pocket,C.JoinType.jtMiter,C.EndType.etClosedPolygon);
+   support.Execute(inset,-.5*CS);
+   const overhang=!inset.length||paths(region(C.ClipType.ctDifference,[aperture],inset)).length>0;
+   let reliefPocket;
+   const stopHeight=overhang?Math.min(depth-0.1,Math.floor((reliefDepth-.3)*100)/100):depth;
+   if(overhang){
+     // Keep the perimeter stop below the backing even with no leather below the stamp.
+     // Above it, clear both the original pocket and the rectangular opening.
+     const extra=new C.ClipperOffset(2,.02*CS),expanded=[];
+     extra.AddPaths([pocket,aperture],C.JoinType.jtMiter,C.EndType.etClosedPolygon);
+     extra.Execute(expanded,.5*CS);
+     const united=paths(region(C.ClipType.ctUnion,expanded));
+     if(united.length===1)reliefPocket=cleanLoop(united[0]);
+   }
+   const {left,right,bottom,top}=laserBounds([reliefPocket??pocket]);
+   const outer=xyPath([{x:left-3,y:bottom-3},{x:right+3,y:bottom-3},{x:right+3,y:top},{x:right,y:top+3},{x:left-3,y:top+3}]);
+   view.setAttribute('viewBox',`${left-5} ${-top-5} ${right-left+10} ${top-bottom+10}`);
+   for(const [id,loops] of [['jigFrame',[outer]],['jigBlank',[blank]],['jigTarget',jigProduct.target],['jigGuide',[aperture]],['jigRelief',opened]])
+     $(id).setAttribute('d',svgPath(loops));
+   view.removeAttribute('hidden');
+   if(overhang&&paths(region(C.ClipType.ctDifference,opened,[blank])).length)
+     throw Error('Part of the stamp impression falls outside the leather. Adjust its position or use a smaller stamp.');
+   if(overhang&&(!reliefPocket||stopHeight<.5))throw Error('The stamp needs more relief depth for clearance above the leather stop.');
+   const g=jigMesh(outer,pocket,aperture,height,depth,reliefPocket,stopHeight);
+   try{
+     const report=geometryReport(g);
+     if(report.boundary||report.nonmanifold||report.winding||report.degenerate)throw Error('The jig mesh has open or conflicting edges. Export blocked.');
+     jigOutput=new STLExporter().parse(new THREE.Mesh(g),{binary:true});
+   }finally{g.dispose()}
+   const footprint=laserBounds(opened);
+   const mismatch=jigProduct.target.length&&(
+     Math.abs(footprint.right-footprint.left-(bounds.right-bounds.left))>.2||
+     Math.abs(footprint.top-footprint.bottom-(bounds.top-bounds.bottom))>.2);
+   status.textContent=`Ready to export. Guide ${height} mm tall. Stamp projects at least ${(stampHeight-height).toFixed(1)} mm above it.`+
+     (overhang?` Backing overhang cleared above a ${stopHeight.toFixed(2)} mm leather stop.`:'')+
+     (mismatch?' The impression and SVG artwork have different bounds. Check their alignment in the preview.':'');
+   $('jigDownload').disabled=false;
+ }catch(error){status.textContent=error.message}
+}
+$('jigHeight').addEventListener('input',()=>{jigHeightEdited=true});
+for(const id of [...jigInputs,'jigPerimeter'])$(id).addEventListener(id==='jigPerimeter'?'change':'input',updateJig);
+for(const id of ['jigProduct','jigStamp'])$(id).addEventListener('change',async event=>{
+ const file=event.target.files?.[0];
+ if(id==='jigProduct')jigProduct=null;else jigStamp=null;
+ updateJig();
+ if(!file)return;
+ try{
+   if(file.size>16*1024*1024)throw Error('Choose a file under 16 MB.');
+   if(id==='jigProduct'){
+     const product=readJigProduct(await file.text());
+     if(event.target.files[0]!==file)return;
+     jigProduct=product;
+     $('jigPerimeter').replaceChildren(...[...product.outlines.keys()].map(stroke=>new Option(stroke,stroke)));
+   }else{
+     const stamp=readJigStamp(await file.arrayBuffer());
+     if(event.target.files[0]!==file)return;
+     jigStamp=stamp;
+     if(!jigHeightEdited)$('jigHeight').value=Math.min(6.5,Math.floor((stamp.height-1.5)*100)/100);
+   }
+   updateJig();
+ }catch(error){if(event.target.files[0]===file)$('jigStatus').textContent=error.message}
+});
+$('jigDownload').onclick=()=>{if(jigOutput)download(jigOutput,'alignment-jig.stl','model/stl')};
+
 $('export').onclick=()=>{if(!finalMesh||$('export').disabled)return;try{const exporter=new STLExporter();const output=exporter.parse(finalMesh,{binary:true});download(output,stlFilename(),'model/stl')}catch(e){showActionError('STL export failed: '+e.message)}};
 for(const [id,suffix,kind] of [
  ['laserLayoutDownload','laser_layout','layout'],
