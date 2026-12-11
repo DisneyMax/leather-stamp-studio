@@ -123,6 +123,6 @@ Open **Alignment jig** and upload the product SVG and the STL for your existing 
 
 Confirm that the cyan impression lines up with the gold target artwork. The app uses all visible filled artwork as the initial target, including separate design elements. Use the X, Y and rotation adjustments if the stamp needs to move. The opening keeps the size of the STL backing. The smaller red cut features, such as a strap slot, do not pin the leather. Match the leather and stamp orientation to the preview each time.
 
-The default guide is 6.5 mm tall with a 2 mm leather recess, 0.30 mm clearance per side around the blank and 0.25 mm around the stamp. The guide opening must fit inside the leather pocket. The height check keeps at least 1.5 mm of the stamp above the guide even without leather beneath it.
+The default guide is 6.5 mm tall with a 2 mm leather recess, 0.30 mm clearance per side around the blank and 0.25 mm around the stamp. For a shorter stamp, the app lowers the default guide height to keep at least 1.5 mm of the stamp above the guide. If the stamp backing extends over the cut edge, the jig adds clearance above a low leather stop where the relief depth permits it. The impression still needs to fit on the blank.
 
 Download the jig STL and print it as oriented. Flip it for use, place it over the blank on the flat press plate, and lower the stamp into the opening. Check the fit and ram clearance without applying pressure before making the first test impression.

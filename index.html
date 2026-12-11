@@ -2215,7 +2215,7 @@ function readJigStamp(data){
    return {w,h,height,reliefDepth:max.z-shoulder,relief:paths(region(C.ClipType.ctUnion,relief))};
  }finally{g.dispose()}
 }
-function jigMesh(outer,pocket,opening,height,depth){
+function jigMesh(outer,pocket,opening,height,depth,reliefPocket,stopHeight){
  const C=window.ClipperLib,coords=[];
  const emit=(a,b,c,z)=>{for(const p of [a,b,c])coords.push(p.X/CS,-p.Y/CS,height-z)};
  function cap(outline,hole,z,up){
@@ -2239,10 +2239,14 @@ function jigMesh(outer,pocket,opening,height,depth){
    }
  }
  cap(outer,pocket,0,false);
- cap(pocket,opening,depth,false);
+ if(reliefPocket){
+   cap(reliefPocket,pocket,stopHeight,true);
+   cap(reliefPocket,opening,depth,false);
+   wall(reliefPocket,stopHeight,depth,true);
+ }else cap(pocket,opening,depth,false);
  cap(outer,opening,height,true);
  wall(outer,0,height,false);
- wall(pocket,0,depth,true);
+ wall(pocket,0,stopHeight,true);
  wall(opening,depth,height,true);
  const g=new THREE.BufferGeometry();
  g.setAttribute('position',new THREE.Float32BufferAttribute(coords,3));
@@ -2250,7 +2254,7 @@ function jigMesh(outer,pocket,opening,height,depth){
  return g;
 }
 
-let jigProduct,jigStamp,jigOutput;
+let jigProduct,jigStamp,jigOutput,jigHeightEdited=false;
 const jigInputs=['jigX','jigY','jigAngle','jigHeight','jigPocket','jigLeatherGap','jigStampGap'];
 function updateJig(){
  const view=$('jigPreview'),status=$('jigStatus');
@@ -2280,19 +2284,32 @@ function updateJig(){
    offset.Execute(pockets,leatherGap*CS);
    if(pockets.length!==1)throw Error('The leather outline could not be offset as one pocket.');
    const pocket=cleanLoop(pockets[0]);
-   const {left,right,bottom,top}=laserBounds([pocket]);
-   const outer=xyPath([{x:left-3,y:bottom-3},{x:right+3,y:bottom-3},{x:right+3,y:top},{x:right,y:top+3},{x:left-3,y:top+3}]);
    const opened=place(turned);
+   const support=new C.ClipperOffset(2,.02*CS), inset=[];
+   support.AddPath(pocket,C.JoinType.jtMiter,C.EndType.etClosedPolygon);
+   support.Execute(inset,-.5*CS);
+   const overhang=!inset.length||paths(region(C.ClipType.ctDifference,[aperture],inset)).length>0;
+   let reliefPocket;
+   const stopHeight=overhang?Math.min(depth-0.1,Math.floor((reliefDepth-.3)*100)/100):depth;
+   if(overhang){
+     // Keep the perimeter stop below the backing even with no leather below the stamp.
+     // Above it, clear both the original pocket and the rectangular opening.
+     const extra=new C.ClipperOffset(2,.02*CS),expanded=[];
+     extra.AddPaths([pocket,aperture],C.JoinType.jtMiter,C.EndType.etClosedPolygon);
+     extra.Execute(expanded,.5*CS);
+     const united=paths(region(C.ClipType.ctUnion,expanded));
+     if(united.length===1)reliefPocket=cleanLoop(united[0]);
+   }
+   const {left,right,bottom,top}=laserBounds([reliefPocket??pocket]);
+   const outer=xyPath([{x:left-3,y:bottom-3},{x:right+3,y:bottom-3},{x:right+3,y:top},{x:right,y:top+3},{x:left-3,y:top+3}]);
    view.setAttribute('viewBox',`${left-5} ${-top-5} ${right-left+10} ${top-bottom+10}`);
    for(const [id,loops] of [['jigFrame',[outer]],['jigBlank',[blank]],['jigTarget',jigProduct.target],['jigGuide',[aperture]],['jigRelief',opened]])
      $(id).setAttribute('d',svgPath(loops));
    view.removeAttribute('hidden');
-   const support=new C.ClipperOffset(2,.02*CS), inset=[];
-   support.AddPath(pocket,C.JoinType.jtMiter,C.EndType.etClosedPolygon);
-   support.Execute(inset,-.5*CS);
-   if(!inset.length||paths(region(C.ClipType.ctDifference,[aperture],inset)).length)
-     throw Error('The stamp opening needs at least 0.5 mm inside the leather pocket. Adjust its position or use a smaller stamp.');
-   const g=jigMesh(outer,pocket,aperture,height,depth);
+   if(overhang&&paths(region(C.ClipType.ctDifference,opened,[blank])).length)
+     throw Error('Part of the stamp impression falls outside the leather. Adjust its position or use a smaller stamp.');
+   if(overhang&&(!reliefPocket||stopHeight<.5))throw Error('The stamp needs more relief depth for clearance above the leather stop.');
+   const g=jigMesh(outer,pocket,aperture,height,depth,reliefPocket,stopHeight);
    try{
      const report=geometryReport(g);
      if(report.boundary||report.nonmanifold||report.winding||report.degenerate)throw Error('The jig mesh has open or conflicting edges. Export blocked.');
@@ -2303,10 +2320,12 @@ function updateJig(){
      Math.abs(footprint.right-footprint.left-(bounds.right-bounds.left))>.2||
      Math.abs(footprint.top-footprint.bottom-(bounds.top-bounds.bottom))>.2);
    status.textContent=`Ready to export. Guide ${height} mm tall. Stamp projects at least ${(stampHeight-height).toFixed(1)} mm above it.`+
+     (overhang?` Backing overhang cleared above a ${stopHeight.toFixed(2)} mm leather stop.`:'')+
      (mismatch?' The impression and SVG artwork have different bounds. Check their alignment in the preview.':'');
    $('jigDownload').disabled=false;
  }catch(error){status.textContent=error.message}
 }
+$('jigHeight').addEventListener('input',()=>{jigHeightEdited=true});
 for(const id of [...jigInputs,'jigPerimeter'])$(id).addEventListener(id==='jigPerimeter'?'change':'input',updateJig);
 for(const id of ['jigProduct','jigStamp'])$(id).addEventListener('change',async event=>{
  const file=event.target.files?.[0];
@@ -2324,6 +2343,7 @@ for(const id of ['jigProduct','jigStamp'])$(id).addEventListener('change',async 
      const stamp=readJigStamp(await file.arrayBuffer());
      if(event.target.files[0]!==file)return;
      jigStamp=stamp;
+     if(!jigHeightEdited)$('jigHeight').value=Math.min(6.5,Math.floor((stamp.height-1.5)*100)/100);
    }
    updateJig();
  }catch(error){if(event.target.files[0]===file)$('jigStatus').textContent=error.message}
