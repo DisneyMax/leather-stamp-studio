@@ -910,7 +910,7 @@ function weldBoundaryEndpoints(geom, tolerance=0.00022){
 // Only split a boundary edge A-B if the shorter complementary open edges
 // A-C and C-B are present. Arbitrary collinear vertices are NOT sufficient:
 // splitting against them can create an edge shared by three faces.
-function stitchTJunctions(geom){
+function stitchTJunctions(geom,allowChains=false){
  const pos=geom.getAttribute('position'),n=pos.count;
  const P=[],lookup=new Map(),ids=[];
  const snap=v=>Math.round(v*10000);
@@ -956,10 +956,29 @@ function stitchTJunctions(geom){
        if(err2<=tolerance*tolerance)candidates.push({id,t});
      }
      // Restrict to a single complementary split per edge per pass.
-     if(candidates.length===1){
-       const id=candidates[0].id;
-       splits.set(e.a+':'+e.b,[id]);
-       splits.set(e.b+':'+e.a,[id]);
+     let chain=candidates.length===1?[candidates[0].id]:[];
+     if(allowChains&&!candidates.length&&A[2]===B[2]){
+       // Flat cap triangulation can bridge several aligned boundary edges.
+       // Follow only an unambiguous, forward chain along the original edge.
+       let vertex=e.a,along=0;
+       while(vertex!==e.b){
+         const next=[];
+         for(const id of neighbors.get(vertex)||[]){
+           if((vertex===e.a&&id===e.b)||P[id][2]!==A[2])continue;
+           const v=P[id].map((coordinate,j)=>coordinate-A[j]);
+           const t=v.reduce((sum,r,j)=>sum+r*d[j],0)/len2;
+           if(t<=along+0.00001||t>1.00001)continue;
+           const err2=v.reduce((sum,r,j)=>sum+(r-t*d[j])**2,0);
+           if(err2<=tolerance*tolerance)next.push({id,t});
+         }
+         if(next.length!==1){chain=[];break}
+         ({id:vertex,t:along}=next[0]);
+         if(vertex!==e.b)chain.push(vertex);
+       }
+     }
+     if(chain.length){
+       splits.set(e.a+':'+e.b,chain);
+       splits.set(e.b+':'+e.a,[...chain].reverse());
      }
    }
    if(!splits.size)break;
@@ -970,9 +989,8 @@ function stitchTJunctions(geom){
      const k=(ab.length>0)+(bc.length>0)+(ca.length>0);
      if(k===1){
        // Minimal 2-triangle split, avoiding unnecessary center vertices.
-       if(ab.length){next.push([a,ab[0],c],[ab[0],b,c]);}
-       else if(bc.length){next.push([b,bc[0],a],[bc[0],c,a]);}
-       else{next.push([c,ca[0],b],[ca[0],a,b]);}
+       const [side,opposite]=ab.length?[[a,...ab,b],c]:bc.length?[[b,...bc,c],a]:[[c,...ca,a],b];
+       for(let i=1;i<side.length;i++)next.push([side[i-1],side[i],opposite]);
      }else{
        // Multiple affected sides: same winding as input triangle.
        const ring=[a,...ab,b,...bc,c,...ca],center=[0,0,0];
@@ -1869,11 +1887,13 @@ function build(){try{
        const welded=weldBoundaryEndpoints(candidate);
        weldCount=welded.merged;
        if(welded.geometry!==candidate){candidate.dispose();candidate=welded.geometry;check=geometryReport(candidate)}
-       if(check.boundary>0){
-         const stitched=stitchTJunctions(candidate);
-         stitchCount=stitched.added;
-         if(stitched.geometry!==candidate){candidate.dispose();candidate=stitched.geometry;check=geometryReport(candidate)}
-       }
+     }
+     if(check.boundary>0){
+       const stitched=stitchTJunctions(candidate,edge==='sharp'&&!design.border);
+       stitchCount=stitched.added;
+       if(stitched.geometry!==candidate){candidate.dispose();candidate=stitched.geometry;check=geometryReport(candidate)}
+     }
+     if((edge!=='sharp'||design.border)&&check.boundary>0){
        if(check.boundary>0 && check.boundary<=12){
          const slivers=collapseBoundarySlivers(candidate);
          sliverCount=slivers.collapsed;removedCount=slivers.removed;
